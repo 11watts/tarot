@@ -1,7 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { deck, type TarotCard } from "./deck";
+import {
+  getMutedServerSnapshot,
+  getMutedSnapshot,
+  loadMutedPreference,
+  playFlip,
+  playShuffle,
+  setSoundMuted,
+  subscribeMuted,
+} from "./lib/sounds";
 
 const POSITIONS = ["Past", "Present", "Future"] as const;
 
@@ -57,13 +66,27 @@ export default function Home() {
   const [revealed, setRevealed] = useState<boolean[]>([false, false, false]);
   const [question, setQuestion] = useState("");
   const [readings, setReadings] = useState<Reading[]>(EMPTY_READINGS);
+  const muted = useSyncExternalStore(
+    subscribeMuted,
+    getMutedSnapshot,
+    getMutedServerSnapshot,
+  );
   const settleTimer = useRef<number | null>(null);
+  // One id per spread, so the three saved card rows group into one reading.
+  const sessionId = useRef<string>("");
 
   useEffect(() => {
     return () => {
       if (settleTimer.current) window.clearTimeout(settleTimer.current);
     };
   }, []);
+
+  // Restore the saved sound preference once on mount (updates the store).
+  useEffect(() => {
+    loadMutedPreference();
+  }, []);
+
+  const toggleMuted = () => setSoundMuted(!muted);
 
   const revealedCount = revealed.filter(Boolean).length;
   // Only the next card in sequence may be revealed.
@@ -78,6 +101,8 @@ export default function Home() {
 
   const dealSpreadCards = () => {
     if (settleTimer.current) window.clearTimeout(settleTimer.current);
+    playShuffle();
+    sessionId.current = crypto.randomUUID();
     setSpread(dealSpread());
     setRevealed([false, false, false]);
     setReadings(EMPTY_READINGS);
@@ -108,6 +133,7 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          sessionId: sessionId.current,
           question,
           position: POSITIONS[index],
           cardName: card.name,
@@ -154,6 +180,7 @@ export default function Home() {
   // Reveal one at a time: only the next sequential card can be turned over.
   const revealCard = (index: number) => {
     if (phase !== "dealt" || index !== nextRevealIndex) return;
+    playFlip();
     setRevealed((prev) => {
       const next = [...prev];
       next[index] = true;
@@ -178,6 +205,14 @@ export default function Home() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-gradient-to-br from-indigo-950 via-slate-950 to-violet-950 px-8 py-6 text-slate-100">
+      <button
+        onClick={toggleMuted}
+        aria-label={muted ? "Unmute sound effects" : "Mute sound effects"}
+        title={muted ? "Sound off" : "Sound on"}
+        className="fixed right-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-slate-900/60 text-base backdrop-blur transition hover:bg-white/10"
+      >
+        {muted ? "🔇" : "🔊"}
+      </button>
       {phase === "idle" ? (
         <IdleView
           question={question}

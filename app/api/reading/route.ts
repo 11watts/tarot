@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
+import { saveReading } from "../../lib/db";
 
 // Server-side route: holds the OpenAI key (never sent to the browser) and
 // streams back how a single drawn card relates to the seeker's question,
@@ -12,6 +13,7 @@ type PriorCard = {
 };
 
 type ReadingRequest = {
+  sessionId?: string;
   question?: string;
   position?: string; // "Past" | "Present" | "Future"
   cardName?: string;
@@ -127,10 +129,14 @@ export async function POST(request: Request) {
     const encoder = new TextEncoder();
     const readable = new ReadableStream<Uint8Array>({
       async start(controller) {
+        let full = "";
         try {
           for await (const chunk of stream) {
             const delta = chunk.choices[0]?.delta?.content;
-            if (delta) controller.enqueue(encoder.encode(delta));
+            if (delta) {
+              full += delta;
+              controller.enqueue(encoder.encode(delta));
+            }
           }
         } catch (err) {
           // Failure mid-stream: we've already committed a 200, so just end the
@@ -138,6 +144,16 @@ export async function POST(request: Request) {
           console.error("Reading stream interrupted", err);
         } finally {
           controller.close();
+          // Persist the full reading once it's complete (best-effort).
+          if (full.trim()) {
+            void saveReading({
+              sessionId: body.sessionId ?? "unknown",
+              question: body.question?.trim() ?? "",
+              position: body.position!,
+              cardName: body.cardName!,
+              interpretation: full,
+            });
+          }
         }
       },
     });
