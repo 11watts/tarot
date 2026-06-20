@@ -74,6 +74,8 @@ export default function Home() {
   const settleTimer = useRef<number | null>(null);
   // One id per spread, so the three saved card rows group into one reading.
   const sessionId = useRef<string>("");
+  // Random dread level (1-4) chosen per spread; shared by all three cards.
+  const creepLevel = useRef<number>(2);
 
   useEffect(() => {
     return () => {
@@ -89,6 +91,8 @@ export default function Home() {
   const toggleMuted = () => setSoundMuted(!muted);
 
   const revealedCount = revealed.filter(Boolean).length;
+  // A card's reading is still streaming in — block the next reveal until done.
+  const isStreaming = readings.some((r) => r.status === "loading");
   // Only the next card in sequence may be revealed.
   const nextRevealIndex = revealed.findIndex((r) => !r);
   const activeIndex = useMemo(() => {
@@ -103,6 +107,7 @@ export default function Home() {
     if (settleTimer.current) window.clearTimeout(settleTimer.current);
     playShuffle();
     sessionId.current = crypto.randomUUID();
+    creepLevel.current = 1 + Math.floor(Math.random() * 4);
     setSpread(dealSpread());
     setRevealed([false, false, false]);
     setReadings(EMPTY_READINGS);
@@ -139,6 +144,7 @@ export default function Home() {
           cardName: card.name,
           cardMeaning: card.upright,
           priorCards,
+          creepLevel: creepLevel.current,
         }),
       });
 
@@ -179,7 +185,7 @@ export default function Home() {
 
   // Reveal one at a time: only the next sequential card can be turned over.
   const revealCard = (index: number) => {
-    if (phase !== "dealt" || index !== nextRevealIndex) return;
+    if (phase !== "dealt" || index !== nextRevealIndex || isStreaming) return;
     playFlip();
     setRevealed((prev) => {
       const next = [...prev];
@@ -204,7 +210,7 @@ export default function Home() {
   const activeReading = activeIndex >= 0 ? readings[activeIndex] : null;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-gradient-to-br from-indigo-950 via-slate-950 to-violet-950 px-8 py-6 text-slate-100">
+    <div className="flex h-dvh flex-col overflow-hidden bg-gradient-to-br from-indigo-950 via-slate-950 to-violet-950 px-8 py-5 text-slate-100">
       <button
         onClick={toggleMuted}
         aria-label={muted ? "Unmute sound effects" : "Mute sound effects"}
@@ -237,6 +243,7 @@ export default function Home() {
                 phase={phase}
                 revealed={revealed[index]}
                 isNext={index === nextRevealIndex}
+                locked={isStreaming}
                 onReveal={() => revealCard(index)}
               />
             ))}
@@ -258,13 +265,11 @@ export default function Home() {
               <p className="mt-2 min-h-0 flex-1 overflow-y-auto text-base leading-7 text-slate-300">
                 {!activeCard
                   ? "Turn the first card to begin your reading."
-                  : activeReading?.status === "error"
-                    ? `${activeReading.text} ${activeCard.upright}`
-                    : activeReading?.status === "loading" && !activeReading.text
-                      ? "Consulting the cards…"
-                      : activeReading?.text
-                        ? activeReading.text
-                        : activeCard.upright}
+                  : activeReading?.text
+                    ? activeReading.text
+                    : activeReading?.status === "error"
+                      ? "The reader could not be reached. Try again."
+                      : "Consulting the cards…"}
                 {activeReading?.status === "loading" && activeReading.text && (
                   <span className="ml-0.5 inline-block animate-pulse">▌</span>
                 )}
@@ -274,12 +279,14 @@ export default function Home() {
             <div className="flex flex-col gap-2.5">
               <button
                 onClick={revealNext}
-                disabled={phase !== "dealt" || revealedCount >= 3}
+                disabled={phase !== "dealt" || revealedCount >= 3 || isStreaming}
                 className="inline-flex items-center justify-center rounded-full bg-amber-300 px-4 py-2 text-xs font-semibold text-slate-900 transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:bg-slate-600 disabled:text-slate-400"
               >
-                {revealedCount < 3
-                  ? `Reveal Card ${revealedCount + 1}`
-                  : "All cards revealed"}
+                {isStreaming
+                  ? "Reading…"
+                  : revealedCount < 3
+                    ? `Reveal Card ${revealedCount + 1}`
+                    : "All cards revealed"}
               </button>
               <button
                 onClick={reset}
@@ -367,6 +374,7 @@ function SpreadCard({
   phase,
   revealed,
   isNext,
+  locked,
   onReveal,
 }: {
   card: TarotCard;
@@ -374,11 +382,13 @@ function SpreadCard({
   phase: Phase;
   revealed: boolean;
   isNext: boolean;
+  locked: boolean;
   onReveal: () => void;
 }) {
   const origin = DEAL_ORIGINS[index] ?? DEAL_ORIGINS[0];
-  // Only the next sequential card is interactive while dealt.
-  const canReveal = phase === "dealt" && isNext && !revealed;
+  // Only the next sequential card is interactive while dealt — and not while a
+  // previous card's reading is still streaming in.
+  const canReveal = phase === "dealt" && isNext && !revealed && !locked;
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
@@ -391,7 +401,7 @@ function SpreadCard({
         <div
           className={`${
             phase === "dealing" ? "animate-deal-in " : ""
-          }h-[38vh] max-w-full aspect-[1117/1919]`}
+          }h-[34dvh] max-w-full aspect-[1117/1919]`}
           style={
             phase === "dealing"
               ? ({
@@ -437,7 +447,9 @@ function SpreadCard({
             {phase !== "dealt"
               ? "Dealing…"
               : isNext
-                ? "Tap to reveal"
+                ? locked
+                  ? "Wait…"
+                  : "Tap to reveal"
                 : "Locked"}
           </span>
         )}
